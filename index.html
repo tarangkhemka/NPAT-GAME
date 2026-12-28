@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Name Place Animal Thing Movie</title>
+<style>
+:root{--bg:#fdf6e9;--card:#fff;--ink:#1d2340;--line:#e6dcc6;--pri:#4438ca;--pop:#e8532f}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 system-ui,sans-serif}
+main{max-width:520px;margin:auto;padding:16px}
+h1{font-size:24px}h2{font-size:18px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
+input,select,button{box-sizing:border-box;width:100%;font:inherit;border-radius:12px;padding:12px}
+input,select{border:2px solid var(--line);background:#fff;color:var(--ink)}
+label{display:block;font-weight:600;margin:10px 0 4px}
+button{font-weight:700;border:0;background:var(--pri);color:#fff;margin-top:10px}
+button.stop{background:var(--pop)}button:disabled{opacity:.4}
+button.mini{width:auto;margin:0 0 0 8px;padding:2px 10px}
+.letter{font-size:80px;font-weight:900;text-align:center;color:var(--pri)}
+.banner{position:sticky;top:8px;background:var(--pop);color:#fff;border-radius:14px;padding:12px;text-align:center;font-weight:700;font-size:18px}
+.row{display:flex;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.pop{animation:pop .5s both}@keyframes pop{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:none}}
+#err{color:#b3203f;font-weight:600}
+</style>
+</head>
+<body>
+<main>
+<h1>Name · Place · Animal · Thing · Movie</h1>
+<div id="banner"></div>
+<div id="err"></div>
+<div id="view"></div>
+<div id="board"></div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const URL_="https://dsurscnosdieqsizmuhr.supabase.co";
+const KEY="sb_publishable_5mtmuLlnHQdROkbFTMJIrg_NPeXASm-";
+const db=supabase.createClient(URL_,KEY);
+const CATS=["Name","Place","Animal","Thing","Movie"],$=id=>document.getElementById(id);
+const el=(tag,props={},...kids)=>{const e=document.createElement(tag);Object.assign(e,props);e.append(...kids);return e};
+let me=JSON.parse(sessionStorage.getItem("npat")||"null"),S=null,ver=0,off=0,channel=null;
+let draft=["","","","",""],draftRd=0,sentRd=0,sig="",shown=0,spoken=0,lastJudge=0,lastPoll=0,polling=false;
+
+async function call(action,extra={}){
+  const r=await fetch(URL_+"/functions/v1/game",{method:"POST",headers:{apikey:KEY,"Content-Type":"application/json"},body:JSON.stringify({action,...me,...extra})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||j.message||"Server error "+r.status);
+  if(j.now)off=j.now-Date.now();
+  return j;
+}
+async function act(action,extra){
+  $("err").textContent="";
+  try{const j=await call(action,extra);await poll();return j}
+  catch(e){$("err").textContent=e.message}
+}
+function apply(row){if(row&&row.version>=ver){ver=row.version;S=row.state;render()}}
+async function poll(){
+  if(!me||polling)return;polling=true;
+  const {data,error}=await db.from("rooms").select("state,version").eq("code",me.code).maybeSingle();
+  polling=false;
+  if(error)$("err").textContent="Connection problem: "+error.message;else apply(data);
+}
+function listen(){
+  channel=db.channel("room-"+me.code).on("postgres_changes",{event:"UPDATE",schema:"public",table:"rooms",filter:"code=eq."+me.code},p=>apply(p.new)).subscribe();
+  poll();
+}
+async function enter(action,button){
+  const name=$("nm").value.trim(),code=$("code").value.trim().toUpperCase();
+  if(!name){$("err").textContent="Enter your name";return}
+  button.disabled=true;$("err").textContent="";
+  try{
+    const j=await call(action,{name,code});
+    me={code:j.code,id:j.id,token:j.token};sessionStorage.setItem("npat",JSON.stringify(me));
+    S=null;ver=0;sig="";listen();
+  }catch(e){$("err").textContent=e.message;button.disabled=false}
+}
+function leave(){
+  if(channel)db.removeChannel(channel);
+  sessionStorage.removeItem("npat");me=S=null;ver=draftRd=sentRd=shown=spoken=0;sig="";render();
+}
+const starts=a=>a.trim().toUpperCase().startsWith(S.letter);
+
+function tick(){
+  if(!me)return;
+  const t=Date.now();
+  if(t-lastPoll>2000){lastPoll=t;poll()}
+  if(!S)return;
+  const now=t+off;
+  if(S.phase==="count"&&now>=S.endsAt&&sentRd!==S.rd){
+    sentRd=S.rd;
+    act("submit",{round:S.rd,answers:draftRd===S.rd?draft:["","","","",""]});
+  }
+  const due=(S.phase==="count"&&now>=S.endsAt+500)||(S.phase==="judge"&&now>S.judgeAt+60000);
+  if(due&&t-lastJudge>2000){lastJudge=t;act("judge")}
+  render();
+}
+
+function btn(text,fn,cls=""){return el("button",{textContent:text,className:cls,onclick:fn})}
+function render(){
+  const banner=$("banner");
+  if(S&&S.phase==="count"){
+    const left=Math.max(0,Math.ceil((S.endsAt-Date.now()-off)/1000));
+    banner.replaceChildren(el("div",{className:"banner",textContent:left?S.by+" — Finished and started the timer! "+left:"Time's up! Submitting…"}));
+    if(spoken!==S.rd){spoken=S.rd;try{speechSynthesis.speak(new SpeechSynthesisUtterance(S.by+" finished and started the timer"))}catch{}}
+    if(!left)document.querySelectorAll("#view input").forEach(i=>i.disabled=true);
+  }else banner.replaceChildren();
+
+  const key=!me?"home":!S?"wait":[S.phase==="count"?"play":S.phase,S.rd,S.phase==="lobby"?S.players.length+" "+S.pen:"",S.phase==="reveal"?ver:""].join();
+  if(key!==sig){sig=key;draw()}
+  const rows=S?Object.values(S.sc).sort((a,b)=>b[1]-a[1]):[];
+  $("board").replaceChildren(...(rows.length?[el("div",{className:"card"},el("h2",{textContent:"Live leaderboard · Room "+me.code}),...rows.map((r,i)=>el("div",{className:"row"},el("span",{textContent:i+1+". "+r[0]}),el("b",{textContent:r[1]}))))]:[]));
+}
+function draw(){
+  const v=$("view");v.replaceChildren();
+  const card=(...k)=>{const c=el("div",{className:"card"},...k);v.append(c);return c};
+  if(!me){
+    const nm=el("input",{id:"nm",maxLength:16,placeholder:"e.g. Priya"});
+    const code=el("input",{id:"code",maxLength:4,placeholder:"Room code",value:new URLSearchParams(location.search).get("room")||""});
+    card(el("label",{textContent:"Your name"}),nm,btn("Create a room",e=>enter("create",e.target)),el("label",{textContent:"Or join friends"}),code,btn("Join room",e=>enter("join",e.target),"stop"));
+    return;
+  }
+  if(!S){card(el("div",{textContent:"Loading room…"}),btn("Leave",leave));return}
+  const host=S.host===me.id;
+  if(S.phase==="lobby"){
+    const pen=el("select",{disabled:!host},el("option",{value:"0",textContent:"Matching answers get 0"}),el("option",{value:"1",textContent:"Matching answers get −10"}));
+    pen.value=String(S.pen);pen.onchange=()=>act("penalty",{on:pen.value==="1"});
+    card(el("h2",{textContent:"Room code: "+me.code}),...S.players.map(p=>el("div",{className:"row",textContent:p.n+(p.id===S.host?" 👑":"")})),
+      btn("Copy invite link",e=>navigator.clipboard.writeText(location.origin+location.pathname+"?room="+me.code).then(()=>e.target.textContent="Copied!")),
+      el("label",{textContent:"Scoring"}),pen,host?btn("Start game",()=>act("start"),"stop"):el("p",{textContent:"Waiting for the host…"}),btn("Leave",leave));
+  }else if(S.phase==="play"||S.phase==="count"){
+    if(draftRd!==S.rd){draft=["","","","",""];draftRd=S.rd}
+    const go=btn("Finished! Start the clock",()=>{go.disabled=true;act("stop",{answers:draft}).then(upd)},"stop");
+    const upd=()=>{go.disabled=S.phase!=="play"||!draft.every(starts)};
+    const fields=CATS.flatMap((c,i)=>[el("label",{textContent:c}),el("input",{maxLength:30,value:draft[i],autocomplete:"off",placeholder:c+" with "+S.letter,oninput:e=>{draft[i]=e.target.value;upd()}})]);
+    upd();
+    card(el("div",{textContent:"Round "+S.rd}),el("div",{className:"letter",textContent:S.letter}),...fields,go);
+    if(host)v.append(btn("Host: stop this round",()=>act("stop")));
+  }else if(S.phase==="judge"){
+    card(el("h2",{textContent:"🤖 AI is checking the answers…"}));
+  }else if(S.phase==="reveal"){
+    const fresh=shown!==S.rd;shown=S.rd;
+    card(el("h2",{textContent:"Round "+S.rd+" · Letter "+S.letter}),el("div",{textContent:S.ai?"Checked by AI.":"AI check failed: only first letters and exact matches were checked."}));
+    S.res.forEach((p,i)=>{
+      const c=card(el("h2",{textContent:p.n+" · "+p.pts.reduce((a,b)=>a+b,0)+" points"}),...CATS.map((cat,k)=>{
+        const right=el("b",{textContent:String(p.pts[k])});
+        if(host&&p.a[k])right.append(btn(p.ok[k]?"✓":"✗",()=>act("toggle",{player:p.id,cat:k}),"mini"));
+        return el("div",{className:"row"},el("span",{textContent:cat+": "+(p.a[k]||"—")}),right)}));
+      if(fresh){c.className+=" pop";c.style.animationDelay=i*1.2+"s"}
+    });
+    if(host)v.append(btn("Next letter",()=>act("start"),"stop"),btn("End game",()=>act("end")));
+  }else{
+    const top=Object.values(S.sc).sort((a,b)=>b[1]-a[1]);
+    card(el("h2",{textContent:"🏆 "+top.filter(t=>t[1]===top[0][1]).map(t=>t[0]).join(" & ")+" wins!"}),host?btn("Play again",()=>act("again")):el("p",{textContent:"Waiting for the host."}),btn("Leave",leave));
+  }
+}
+render();if(me)listen();setInterval(tick,300);
+</script>
+</body>
+</html>
